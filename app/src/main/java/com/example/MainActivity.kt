@@ -335,6 +335,8 @@ fun DocuScanRoot(
               },
               onToggleFlash = { scannerViewModel.toggleFlash() },
               onToggleAutoCapture = { scannerViewModel.toggleAutoCapture() },
+              onUpdateCameraSettings = { scannerViewModel.updateCameraSettings(it) },
+              onToggleSettingsBottomSheet = { scannerViewModel.toggleSettingsBottomSheet(it) },
               onPhotoCaptured = { bitmap, quad ->
                 scannerViewModel.processCapturedBitmap(bitmap, quad) {
                   navController.navigate(Routes.CROP_EDIT) {

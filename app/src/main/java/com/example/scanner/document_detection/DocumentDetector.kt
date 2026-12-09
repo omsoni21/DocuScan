@@ -24,6 +24,8 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
+import com.example.data.EdgeSensitivity
+
 /**
  * Four document corners in normalized [0f..1f] coordinates relative to the upright frame.
  */
@@ -54,6 +56,11 @@ data class DetectionResult(
   val isStable: Boolean,
   val frameWidth: Int,
   val frameHeight: Int,
+  val blurVariance: Double = 250.0,
+  val isBlurry: Boolean = false,
+  val meanBrightness: Double = 120.0,
+  val isLowLight: Boolean = false,
+  val cornerDisplacement: Float = 0f,
 )
 
 class DocumentDetector {
@@ -72,7 +79,11 @@ class DocumentDetector {
    * Real-time detection from a CameraX [ImageProxy].
    * Caller must close [imageProxy] in a finally block or let this function read and release cleanly.
    */
-  fun detectFromImageProxy(imageProxy: ImageProxy): DetectionResult {
+  fun detectFromImageProxy(
+    imageProxy: ImageProxy,
+    sensitivity: EdgeSensitivity = EdgeSensitivity.MEDIUM,
+    blurDetectionEnabled: Boolean = true,
+  ): DetectionResult {
     val rotation = imageProxy.imageInfo.rotationDegrees
     var bgrMat: Mat? = null
     var rotatedMat: Mat? = null
@@ -85,15 +96,47 @@ class DocumentDetector {
         frameHeight = imageProxy.height,
       )
       rotatedMat = rotateMat(bgrMat, rotation)
+
+      // Calculate lighting (mean gray intensity) and blur (Laplacian variance)
+      val grayMat = Mat()
+      var meanVal = 120.0
+      var blurVal = 250.0
+      try {
+        Imgproc.cvtColor(rotatedMat, grayMat, Imgproc.COLOR_BGR2GRAY)
+        meanVal = computeMedianIntensity(grayMat)
+        if (blurDetectionEnabled) {
+          blurVal = calculateBlurVariance(grayMat)
+        }
+      } finally {
+        grayMat.release()
+      }
+
+      val isLowLight = meanVal < 45.0
+      val isBlurry = blurDetectionEnabled && blurVal < 70.0
+
+      val minConfThreshold = when (sensitivity) {
+        EdgeSensitivity.LOW -> 0.62f
+        EdgeSensitivity.MEDIUM -> 0.48f
+        EdgeSensitivity.HIGH -> 0.38f
+      }
+
       val rawResult = detectDocumentCorners(rotatedMat)
-      if (rawResult.quad != null && rawResult.confidence >= MIN_CONFIDENCE) {
+      val currentDisplacement = computeCornerDisplacement(smoothedQuad, rawResult.quad)
+
+      if (rawResult.quad != null && rawResult.confidence >= minConfThreshold && !isBlurry) {
         missedFrames = 0
         consecutiveValidFrames++
         val stabilized = smoothDetectedCorners(smoothedQuad, rawResult.quad)
         smoothedQuad = stabilized
+        val reachesStability = consecutiveValidFrames >= 3 && currentDisplacement < 0.04f
         rawResult.copy(
           quad = stabilized,
-          isStable = consecutiveValidFrames >= 2,
+          isStable = reachesStability,
+          blurVariance = blurVal,
+          isBlurry = isBlurry,
+          meanBrightness = meanVal,
+          isLowLight = isLowLight,
+          cornerDisplacement = currentDisplacement,
         )
       } else {
         missedFrames++
@@ -104,6 +147,11 @@ class DocumentDetector {
         rawResult.copy(
           quad = if (missedFrames < 5) smoothedQuad else null,
           isStable = false,
+          blurVariance = blurVal,
+          isBlurry = isBlurry,
+          meanBrightness = meanVal,
+          isLowLight = isLowLight,
+          cornerDisplacement = currentDisplacement,
         )
       }
     } finally {
@@ -513,6 +561,33 @@ class DocumentDetector {
     }
 
     return bestQuad?.let { it to bestScore }
+  }
+
+  fun calculateBlurVariance(grayMat: Mat): Double {
+    val laplacian = Mat()
+    val meanVal = org.opencv.core.MatOfDouble()
+    val stdDevVal = org.opencv.core.MatOfDouble()
+    return try {
+      Imgproc.Laplacian(grayMat, laplacian, CvType.CV_64F)
+      Core.meanStdDev(laplacian, meanVal, stdDevVal)
+      val stdDev = stdDevVal.get(0, 0)[0]
+      stdDev * stdDev
+    } catch (_: Throwable) {
+      250.0
+    } finally {
+      laplacian.release()
+      meanVal.release()
+      stdDevVal.release()
+    }
+  }
+
+  fun computeCornerDisplacement(prev: NormalizedQuad?, curr: NormalizedQuad?): Float {
+    if (prev == null || curr == null) return 0f
+    val d1 = hypot((prev.topLeft.x - curr.topLeft.x).toDouble(), (prev.topLeft.y - curr.topLeft.y).toDouble())
+    val d2 = hypot((prev.topRight.x - curr.topRight.x).toDouble(), (prev.topRight.y - curr.topRight.y).toDouble())
+    val d3 = hypot((prev.bottomRight.x - curr.bottomRight.x).toDouble(), (prev.bottomRight.y - curr.bottomRight.y).toDouble())
+    val d4 = hypot((prev.bottomLeft.x - curr.bottomLeft.x).toDouble(), (prev.bottomLeft.y - curr.bottomLeft.y).toDouble())
+    return ((d1 + d2 + d3 + d4) / 4.0).toFloat()
   }
 
   /**

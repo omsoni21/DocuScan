@@ -24,6 +24,9 @@ import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -47,10 +50,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FlashAuto
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.MotionPhotosOff
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Scanner
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -85,8 +92,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.material3.ExperimentalMaterial3Api
 import com.example.DocuScanApp
 import com.example.R
+import com.example.data.CameraSettings
+import com.example.data.FlashMode
 import com.example.scanner.ScannerUiState
 import com.example.scanner.document_detection.NormalizedQuad
 import com.example.ui.theme.DocuBlue
@@ -96,12 +106,15 @@ import com.example.ui.theme.ScannerPanel
 import java.util.concurrent.Executors
 import kotlin.math.max
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CameraScannerScreen(
   uiState: ScannerUiState,
   onDetectionResult: (com.example.scanner.document_detection.DetectionResult, () -> Unit) -> Unit,
   onToggleFlash: () -> Unit,
   onToggleAutoCapture: () -> Unit,
+  onUpdateCameraSettings: (CameraSettings) -> Unit,
+  onToggleSettingsBottomSheet: (Boolean) -> Unit,
   onPhotoCaptured: (Bitmap, NormalizedQuad?) -> Unit,
   onImportFromGallery: (Uri) -> Unit,
   onClose: () -> Unit,
@@ -237,7 +250,11 @@ fun CameraScannerScreen(
 
           analysis.setAnalyzer(analysisExecutor) { imageProxy ->
             try {
-              val result = detector.detectFromImageProxy(imageProxy)
+              val result = detector.detectFromImageProxy(
+                imageProxy = imageProxy,
+                sensitivity = uiState.cameraSettings.edgeSensitivity,
+                blurDetectionEnabled = uiState.cameraSettings.blurDetectionEnabled,
+              )
               val uprightW = if (imageProxy.imageInfo.rotationDegrees % 180 != 0) imageProxy.height else imageProxy.width
               val uprightH = if (imageProxy.imageInfo.rotationDegrees % 180 != 0) imageProxy.width else imageProxy.height
               mainExecutor.execute {
@@ -264,8 +281,10 @@ fun CameraScannerScreen(
       )
     }
 
-    LaunchedEffect(uiState.flashEnabled, camera) {
-      camera?.cameraControl?.enableTorch(uiState.flashEnabled)
+    LaunchedEffect(uiState.flashEnabled, camera, uiState.cameraSettings.flashMode) {
+      val enableTorch = uiState.cameraSettings.flashMode == FlashMode.ON ||
+        (uiState.cameraSettings.flashMode == FlashMode.AUTO && uiState.isLowLight)
+      camera?.cameraControl?.enableTorch(enableTorch)
     }
 
     // Live CameraX Preview
@@ -274,62 +293,165 @@ fun CameraScannerScreen(
       modifier = Modifier.fillMaxSize(),
     )
 
-    // Real-time OpenCV Detected Document Overlay (4 blue corner circles & outline)
-    Canvas(modifier = Modifier.fillMaxSize()) {
-      val quad = uiState.detectedQuad ?: return@Canvas
-      val frameW = analyzedFrameSize.width.toFloat().coerceAtLeast(1f)
-      val frameH = analyzedFrameSize.height.toFloat().coerceAtLeast(1f)
-      val scale = max(size.width / frameW, size.height / frameH)
-      val drawnW = frameW * scale
-      val drawnH = frameH * scale
-      val offsetX = (size.width - drawnW) / 2f
-      val offsetY = (size.height - drawnH) / 2f
+    // Optional Grid Lines Overlay (3x3 rule of thirds)
+    if (uiState.cameraSettings.gridLinesEnabled) {
+      Canvas(modifier = Modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        val gridColor = Color.White.copy(alpha = 0.22f)
+        val strokeWidth = 1.dp.toPx()
 
-      fun mapPt(norm: Offset): Offset =
-        Offset(
-          x = offsetX + norm.x * drawnW,
-          y = offsetY + norm.y * drawnH,
-        )
-
-      val tl = mapPt(quad.topLeft)
-      val tr = mapPt(quad.topRight)
-      val br = mapPt(quad.bottomRight)
-      val bl = mapPt(quad.bottomLeft)
-
-      val path = Path().apply {
-        moveTo(tl.x, tl.y)
-        lineTo(tr.x, tr.y)
-        lineTo(br.x, br.y)
-        lineTo(bl.x, bl.y)
-        close()
-      }
-
-      drawPath(
-        path = path,
-        color = DocuBlueOutline.copy(alpha = 0.14f),
-      )
-      drawPath(
-        path = path,
-        color = DocuBlueOutline,
-        style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-      )
-
-      listOf(tl, tr, br, bl).forEach { corner ->
-        drawCircle(
-          color = Color.White,
-          radius = 8.dp.toPx(),
-          center = corner,
-        )
-        drawCircle(
-          color = DocuBlueOutline,
-          radius = 8.dp.toPx(),
-          center = corner,
-          style = Stroke(width = 2.8.dp.toPx()),
-        )
+        drawLine(gridColor, Offset(w / 3f, 0f), Offset(w / 3f, h), strokeWidth = strokeWidth)
+        drawLine(gridColor, Offset(w * 2f / 3f, 0f), Offset(w * 2f / 3f, h), strokeWidth = strokeWidth)
+        drawLine(gridColor, Offset(0f, h / 3f), Offset(w, h / 3f), strokeWidth = strokeWidth)
+        drawLine(gridColor, Offset(0f, h * 2f / 3f), Offset(w, h * 2f / 3f), strokeWidth = strokeWidth)
       }
     }
 
-    // Top Bar: Close (X) and Flash (⚡)
+    // Real-time OpenCV Detected Document Bounding Overlay & Corner Indicators
+    if (uiState.cameraSettings.autoEdgeDetectionEnabled) {
+      Canvas(modifier = Modifier.fillMaxSize()) {
+        val quad = uiState.detectedQuad ?: return@Canvas
+        val frameW = analyzedFrameSize.width.toFloat().coerceAtLeast(1f)
+        val frameH = analyzedFrameSize.height.toFloat().coerceAtLeast(1f)
+        val scale = max(size.width / frameW, size.height / frameH)
+        val drawnW = frameW * scale
+        val drawnH = frameH * scale
+        val offsetX = (size.width - drawnW) / 2f
+        val offsetY = (size.height - drawnH) / 2f
+
+        fun mapPt(norm: Offset): Offset =
+          Offset(
+            x = offsetX + norm.x * drawnW,
+            y = offsetY + norm.y * drawnH,
+          )
+
+        val tl = mapPt(quad.topLeft)
+        val tr = mapPt(quad.topRight)
+        val br = mapPt(quad.bottomRight)
+        val bl = mapPt(quad.bottomLeft)
+
+        val path = Path().apply {
+          moveTo(tl.x, tl.y)
+          lineTo(tr.x, tr.y)
+          lineTo(br.x, br.y)
+          lineTo(bl.x, bl.y)
+          close()
+        }
+
+        val outlineColor = when {
+          uiState.isDetectionStable -> Color(0xFF4CAF50)
+          uiState.detectedQuad != null -> Color(0xFFFFC107)
+          else -> DocuBlueOutline
+        }
+
+        drawPath(
+          path = path,
+          color = outlineColor.copy(alpha = 0.16f),
+        )
+        drawPath(
+          path = path,
+          color = outlineColor,
+          style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+
+        listOf(tl, tr, br, bl).forEach { corner ->
+          drawCircle(
+            color = Color.White,
+            radius = 9.dp.toPx(),
+            center = corner,
+          )
+          drawCircle(
+            color = outlineColor,
+            radius = 9.dp.toPx(),
+            center = corner,
+            style = Stroke(width = 3.dp.toPx()),
+          )
+        }
+      }
+    }
+
+    // Countdown Badge Display
+    if (uiState.isCountdownActive && uiState.countdownSeconds != null) {
+      Surface(
+        shape = CircleShape,
+        color = Color(0xFF4CAF50),
+        modifier = Modifier
+          .align(Alignment.TopCenter)
+          .padding(top = 90.dp)
+          .size(68.dp),
+        shadowElevation = 8.dp,
+      ) {
+        Box(contentAlignment = Alignment.Center) {
+          Text(
+            text = "${uiState.countdownSeconds}",
+            color = Color.White,
+            fontSize = 34.sp,
+            fontWeight = FontWeight.ExtraBold,
+          )
+        }
+      }
+    }
+
+    // Quality and Warning Badges
+    Column(
+      modifier = Modifier
+        .align(Alignment.TopCenter)
+        .padding(top = 165.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+      if (uiState.isLowLight) {
+        Surface(
+          shape = RoundedCornerShape(16.dp),
+          color = Color(0xFFFF9800).copy(alpha = 0.9f),
+          modifier = Modifier.padding(bottom = 6.dp),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(Icons.Filled.WbSunny, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Low light • Flash recommended", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+          }
+        }
+      }
+
+      if (uiState.isBlurry && uiState.cameraSettings.blurDetectionEnabled) {
+        Surface(
+          shape = RoundedCornerShape(16.dp),
+          color = Color(0xFFE53935).copy(alpha = 0.9f),
+          modifier = Modifier.padding(bottom = 6.dp),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(Icons.Filled.MotionPhotosOff, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Blurry frame • Hold steady", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+          }
+        }
+      }
+
+      if (uiState.cameraSettings.imageQualityIndicatorEnabled && uiState.detectedQuad != null) {
+        Surface(
+          shape = RoundedCornerShape(16.dp),
+          color = Color.Black.copy(alpha = 0.6f),
+        ) {
+          val conf = (uiState.detectionConfidence * 100).toInt()
+          Text(
+            text = "Quality: ${if (conf > 75) "Excellent" else "Good"} ($conf%)",
+            color = Color.White.copy(alpha = 0.9f),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+          )
+        }
+      }
+    }
+
+    // Top Bar: Close (X), Page Counter, Flash (⚡), Settings (⚙️)
     Row(
       modifier = Modifier
         .fillMaxWidth()
@@ -341,7 +463,7 @@ fun CameraScannerScreen(
       IconButton(
         onClick = onClose,
         modifier = Modifier
-          .size(48.dp)
+          .size(44.dp)
           .testTag("scanner_close_button"),
       ) {
         Icon(
@@ -367,22 +489,45 @@ fun CameraScannerScreen(
         }
       }
 
-      IconButton(
-        onClick = onToggleFlash,
-        modifier = Modifier
-          .size(48.dp)
-          .testTag("scanner_flash_button"),
-      ) {
-        Icon(
-          imageVector = if (uiState.flashEnabled) Icons.Filled.FlashOn else Icons.Filled.FlashOff,
-          contentDescription = "Toggle flash",
-          tint = if (uiState.flashEnabled) Color(0xFFFFD54F) else Color.White,
-          modifier = Modifier.size(24.dp),
-        )
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(
+          onClick = onToggleFlash,
+          modifier = Modifier
+            .size(44.dp)
+            .testTag("scanner_flash_button"),
+        ) {
+          val flashIcon = when (uiState.cameraSettings.flashMode) {
+            FlashMode.ON -> Icons.Filled.FlashOn
+            FlashMode.AUTO -> Icons.Filled.FlashAuto
+            FlashMode.OFF -> Icons.Filled.FlashOff
+          }
+          Icon(
+            imageVector = flashIcon,
+            contentDescription = "Toggle flash",
+            tint = if (uiState.cameraSettings.flashMode != FlashMode.OFF) Color(0xFFFFD54F) else Color.White,
+            modifier = Modifier.size(24.dp),
+          )
+        }
+
+        Spacer(modifier = Modifier.width(4.dp))
+
+        IconButton(
+          onClick = { onToggleSettingsBottomSheet(true) },
+          modifier = Modifier
+            .size(44.dp)
+            .testTag("scanner_settings_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Filled.Settings,
+            contentDescription = "Camera settings",
+            tint = Color.White,
+            modifier = Modifier.size(24.dp),
+          )
+        }
       }
     }
 
-    // Bottom Controls (Hint pill + Gallery / Shutter / Auto-capture)
+    // Bottom Controls (Status pill + Gallery / Shutter / Auto-capture)
     Column(
       modifier = Modifier
         .align(Alignment.BottomCenter)
@@ -397,13 +542,7 @@ fun CameraScannerScreen(
         color = Color.Black.copy(alpha = 0.65f),
       ) {
         Text(
-          text = when {
-            uiState.autoCaptureEnabled && uiState.isDetectionStable -> "Document detected • Auto-capturing…"
-            uiState.autoCaptureEnabled && uiState.detectedQuad != null -> "Hold steady • Aligning corners"
-            uiState.autoCaptureEnabled -> "Auto Scan ON • Align document"
-            uiState.isDetectionStable -> stringResource(R.string.document_detected_ready)
-            else -> stringResource(R.string.align_document_within_frame)
-          },
+          text = uiState.statusMessage,
           color = Color.White,
           fontSize = 13.sp,
           fontWeight = FontWeight.Medium,
@@ -440,7 +579,7 @@ fun CameraScannerScreen(
           )
         }
 
-        // Large White Circular Shutter Button
+        // Large Circular Shutter Button
         Box(
           modifier = Modifier
             .size(76.dp)
@@ -468,19 +607,28 @@ fun CameraScannerScreen(
           modifier = Modifier
             .size(52.dp)
             .clip(CircleShape)
-            .background(if (uiState.autoCaptureEnabled) DocuBlue else ScannerPanel)
+            .background(if (uiState.cameraSettings.autoCaptureEnabled) DocuBlue else ScannerPanel)
             .clickable(onClick = onToggleAutoCapture)
             .testTag("scanner_auto_toggle_button"),
           contentAlignment = Alignment.Center,
         ) {
           Icon(
-            imageVector = if (uiState.autoCaptureEnabled) Icons.Filled.AutoAwesome else Icons.Filled.Scanner,
-            contentDescription = if (uiState.autoCaptureEnabled) "Auto capture on" else "Auto capture off",
+            imageVector = if (uiState.cameraSettings.autoCaptureEnabled) Icons.Filled.AutoAwesome else Icons.Filled.Scanner,
+            contentDescription = if (uiState.cameraSettings.autoCaptureEnabled) "Auto capture on" else "Auto capture off",
             tint = Color.White,
             modifier = Modifier.size(24.dp),
           )
         }
       }
+    }
+
+    // Camera Settings Bottom Sheet
+    if (uiState.showSettingsBottomSheet) {
+      CameraSettingsBottomSheet(
+        settings = uiState.cameraSettings,
+        onUpdateSettings = onUpdateCameraSettings,
+        onDismiss = { onToggleSettingsBottomSheet(false) },
+      )
     }
   }
 }
