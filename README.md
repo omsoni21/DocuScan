@@ -12,16 +12,26 @@ An intelligent, modern Android document scanner app built with **Jetpack Compose
 [![Language](https://img.shields.io/badge/Language-Kotlin-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](https://kotlinlang.org)
 [![UI Framework](https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white)](https://developer.android.com/jetpack/compose)
 [![ML Engine](https://img.shields.io/badge/ML%20Kit-Text%20Recognition-FF6F00?style=for-the-badge&logo=google&logoColor=white)](https://developers.google.com/ml-kit)
-[![Download APK](https://img.shields.io/badge/Download-Release%20APK-28A745?style=for-the-badge&logo=android&logoColor=white)](https://github.com/omsoni21/DocuScan/releases/latest)
+[![Download APK](https://img.shields.io/badge/Download-Direct%20Release%20APK-28A745?style=for-the-badge&logo=android&logoColor=white)](https://github.com/omsoni21/DocuScan/raw/main/release/DocuScan-v1.0.apk)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg?style=for-the-badge)](LICENSE)
 
 ---
 
-### 📥 [Click Here to Download Latest Release APK](https://github.com/omsoni21/DocuScan/releases/latest)
+### 📥 [📲 Click Here to Directly Download Release APK (v1.0)](https://github.com/omsoni21/DocuScan/raw/main/release/DocuScan-v1.0.apk)
 
 ---
 
 </div>
+
+## 📱 App Preview & Showcase
+
+<div align="center">
+
+<img src="screenshots/app_preview.png" alt="DocuScan App Screenshots" width="850" />
+
+</div>
+
+---
 
 ## 📌 Executive Summary
 
