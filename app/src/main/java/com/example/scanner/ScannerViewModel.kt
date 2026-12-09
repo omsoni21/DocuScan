@@ -61,6 +61,7 @@ data class ScannerUiState(
   val isCountdownActive: Boolean = false,
   val cameraSettings: CameraSettings = CameraSettings(),
   val flashEnabled: Boolean = false,
+  val useFrontCamera: Boolean = false,
   val pages: List<ScannedPageItem> = emptyList(),
   val activeEditIndex: Int = 0,
   val previewPageIndex: Int = 0,
@@ -156,6 +157,12 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         flashEnabled = nextMode == FlashMode.ON,
         cameraSettings = updatedSettings,
       )
+    }
+  }
+
+  fun toggleCameraLens() {
+    _uiState.update { currentState ->
+      currentState.copy(useFrontCamera = !currentState.useFrontCamera)
     }
   }
 

@@ -335,6 +335,7 @@ fun DocuScanRoot(
               },
               onToggleFlash = { scannerViewModel.toggleFlash() },
               onToggleAutoCapture = { scannerViewModel.toggleAutoCapture() },
+              onToggleCameraLens = { scannerViewModel.toggleCameraLens() },
               onUpdateCameraSettings = { scannerViewModel.updateCameraSettings(it) },
               onToggleSettingsBottomSheet = { scannerViewModel.toggleSettingsBottomSheet(it) },
               onPhotoCaptured = { bitmap, quad ->

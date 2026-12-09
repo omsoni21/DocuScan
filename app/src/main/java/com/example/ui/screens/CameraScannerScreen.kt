@@ -49,6 +49,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FlashAuto
 import androidx.compose.material.icons.filled.FlashOff
@@ -113,6 +114,7 @@ fun CameraScannerScreen(
   onDetectionResult: (com.example.scanner.document_detection.DetectionResult, () -> Unit) -> Unit,
   onToggleFlash: () -> Unit,
   onToggleAutoCapture: () -> Unit,
+  onToggleCameraLens: () -> Unit,
   onUpdateCameraSettings: (CameraSettings) -> Unit,
   onToggleSettingsBottomSheet: (Boolean) -> Unit,
   onPhotoCaptured: (Bitmap, NormalizedQuad?) -> Unit,
@@ -223,7 +225,7 @@ fun CameraScannerScreen(
       )
     }
 
-    LaunchedEffect(hasCameraPermission) {
+    LaunchedEffect(hasCameraPermission, uiState.useFrontCamera) {
       val providerFuture = ProcessCameraProvider.getInstance(context)
       providerFuture.addListener(
         {
@@ -266,11 +268,17 @@ fun CameraScannerScreen(
             }
           }
 
+          val cameraSelector = if (uiState.useFrontCamera) {
+            CameraSelector.DEFAULT_FRONT_CAMERA
+          } else {
+            CameraSelector.DEFAULT_BACK_CAMERA
+          }
+
           runCatching {
             cameraProvider.unbindAll()
             camera = cameraProvider.bindToLifecycle(
               lifecycleOwner,
-              CameraSelector.DEFAULT_BACK_CAMERA,
+              cameraSelector,
               preview,
               capture,
               analysis,
@@ -490,6 +498,22 @@ fun CameraScannerScreen(
       }
 
       Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(
+          onClick = onToggleCameraLens,
+          modifier = Modifier
+            .size(44.dp)
+            .testTag("scanner_flip_camera_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Filled.Cameraswitch,
+            contentDescription = "Switch camera lens",
+            tint = if (uiState.useFrontCamera) DocuBlueOutline else Color.White,
+            modifier = Modifier.size(24.dp),
+          )
+        }
+
+        Spacer(modifier = Modifier.width(4.dp))
+
         IconButton(
           onClick = onToggleFlash,
           modifier = Modifier
