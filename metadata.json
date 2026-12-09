@@ -1,0 +1,6 @@
+{
+  "name": "DocuScan",
+  "description": "Offline-first document scanner with OpenCV edge detection, perspective correction, image enhancement, ML Kit OCR, multi-page PDF creation, and folder management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
