@@ -6,15 +6,12 @@
 -keep class org.opencv.** { *; }
 -dontwarn org.opencv.**
 
-# ML Kit Text Recognition (English + Devanagari)
--keep class com.google.mlkit.** { *; }
--keep class com.google.android.gms.** { *; }
+# ML Kit Text Recognition
 -dontwarn com.google.mlkit.**
 -dontwarn com.google.android.gms.**
 -dontwarn com.google.firebase.**
 
 # CameraX
--keep class androidx.camera.** { *; }
 -dontwarn androidx.camera.**
 
 # Room Database & Entities
