@@ -115,9 +115,9 @@ class DocumentDetector {
       val isBlurry = blurDetectionEnabled && blurVal < 70.0
 
       val minConfThreshold = when (sensitivity) {
-        EdgeSensitivity.LOW -> 0.62f
-        EdgeSensitivity.MEDIUM -> 0.48f
-        EdgeSensitivity.HIGH -> 0.38f
+        EdgeSensitivity.LOW -> 0.55f
+        EdgeSensitivity.MEDIUM -> 0.38f
+        EdgeSensitivity.HIGH -> 0.28f
       }
 
       val rawResult = detectDocumentCorners(rotatedMat)
@@ -529,11 +529,11 @@ class DocumentDetector {
       .sortedByDescending { Imgproc.contourArea(it) }
       .take(15)
 
-    val epsilons = doubleArrayOf(0.02, 0.03, 0.04)
+    val epsilons = doubleArrayOf(0.015, 0.02, 0.03, 0.04, 0.05)
 
     for (contour in sortedContours) {
       val area = Imgproc.contourArea(contour)
-      if (area < frameArea * 0.08 || area > frameArea * 0.94) continue
+      if (area < frameArea * 0.03 || area > frameArea * 0.96) continue
 
       val contour2f = MatOfPoint2f(*contour.toArray())
       val approx2f = MatOfPoint2f()
@@ -641,16 +641,16 @@ class DocumentDetector {
 
     val area = polygonArea(orderedCorners)
     val frameArea = frameWidth.toDouble() * frameHeight.toDouble()
-    if (area < frameArea * 0.08 || area > frameArea * 0.94) return false
+    if (area < frameArea * 0.03 || area > frameArea * 0.96) return false
 
     // Reject contours that hug almost all 4 edges of the camera frame (table/wall border)
-    val borderMarginX = frameWidth * 0.015
-    val borderMarginY = frameHeight * 0.015
+    val borderMarginX = frameWidth * 0.008
+    val borderMarginY = frameHeight * 0.008
     val borderCorners = orderedCorners.count { pt ->
       pt.x <= borderMarginX || pt.x >= frameWidth - borderMarginX ||
         pt.y <= borderMarginY || pt.y >= frameHeight - borderMarginY
     }
-    if (borderCorners >= 4) return false
+    if (borderCorners >= 4 && area > frameArea * 0.95) return false
 
     // Edge lengths & aspect ratio
     val topWidth = distance(orderedCorners[0], orderedCorners[1])
@@ -659,25 +659,25 @@ class DocumentDetector {
     val rightHeight = distance(orderedCorners[1], orderedCorners[2])
 
     val minSide = min(min(topWidth, bottomWidth), min(leftHeight, rightHeight))
-    if (minSide < min(frameWidth, frameHeight) * 0.14) return false
+    if (minSide < min(frameWidth, frameHeight) * 0.08) return false
 
     val avgW = (topWidth + bottomWidth) / 2.0
     val avgH = (leftHeight + rightHeight) / 2.0
     val aspect = max(avgW, avgH) / max(1.0, min(avgW, avgH))
-    if (aspect > 4.2) return false
+    if (aspect > 6.0) return false
 
     // Opposite sides should be reasonably balanced for perspective-projected rectangles
     val widthRatio = max(topWidth, bottomWidth) / max(1.0, min(topWidth, bottomWidth))
     val heightRatio = max(leftHeight, rightHeight) / max(1.0, min(leftHeight, rightHeight))
-    if (widthRatio > 2.4 || heightRatio > 2.4) return false
+    if (widthRatio > 3.0 || heightRatio > 3.0) return false
 
-    // Check all 4 interior angles are reasonable (45° .. 135°)
+    // Check all 4 interior angles are reasonable (25° .. 155°)
     for (i in 0 until 4) {
       val prev = orderedCorners[(i + 3) % 4]
       val curr = orderedCorners[i]
       val next = orderedCorners[(i + 1) % 4]
       val angle = interiorAngleDegrees(prev, curr, next)
-      if (angle < 45.0 || angle > 135.0) return false
+      if (angle < 25.0 || angle > 155.0) return false
     }
 
     return true
@@ -856,92 +856,59 @@ class DocumentDetector {
   @OptIn(ExperimentalGetImage::class)
   private fun imageProxyToBgrMat(imageProxy: ImageProxy): Mat? {
     val image = imageProxy.image ?: return null
-    if (image.format == ImageFormat.YUV_420_888 && image.planes.size >= 3) {
-      val width = image.width
-      val height = image.height
-      val yPlane = image.planes[0]
-      val uPlane = image.planes[1]
-      val vPlane = image.planes[2]
+    return try {
+      if (image.format == ImageFormat.YUV_420_888 && image.planes.isNotEmpty()) {
+        val width = image.width
+        val height = image.height
+        val yPlane = image.planes[0]
+        val yBuffer = yPlane.buffer
+        val yRowStride = yPlane.rowStride
+        val yPixelStride = yPlane.pixelStride
 
-      val yBuffer = yPlane.buffer
-      val uBuffer = uPlane.buffer
-      val vBuffer = vPlane.buffer
+        val yBytes = ByteArray(yBuffer.remaining())
+        yBuffer.get(yBytes)
 
-      val ySize = width * height
-      val uvSize = ySize / 4
-      val i420 = ByteArray(ySize + uvSize * 2)
-
-      // Copy Y plane
-      val yRowStride = yPlane.rowStride
-      val yPixelStride = yPlane.pixelStride
-      var pos = 0
-      if (yRowStride == width && yPixelStride == 1) {
-        yBuffer.get(i420, 0, ySize)
-        pos = ySize
-      } else {
-        val row = ByteArray(yRowStride)
-        for (r in 0 until height) {
-          yBuffer.position(r * yRowStride)
-          yBuffer.get(row, 0, min(yRowStride, yBuffer.remaining()))
-          for (c in 0 until width) {
-            i420[pos++] = row[c * yPixelStride]
-          }
+        val grayMat = if (yRowStride == width && yPixelStride == 1) {
+          val mat = Mat(height, width, CvType.CV_8UC1)
+          mat.put(0, 0, yBytes)
+          mat
+        } else {
+          val fullMat = Mat(height, yRowStride / yPixelStride, CvType.CV_8UC1)
+          fullMat.put(0, 0, yBytes)
+          val sub = fullMat.submat(0, height, 0, width)
+          val mat = Mat()
+          sub.copyTo(mat)
+          sub.release()
+          fullMat.release()
+          mat
         }
-      }
 
-      // Copy U & V planes into I420 planar layout
-      val uvHeight = height / 2
-      val uvWidth = width / 2
-      val uRowStride = uPlane.rowStride
-      val uPixelStride = uPlane.pixelStride
-      val vRowStride = vPlane.rowStride
-      val vPixelStride = vPlane.pixelStride
-      var uPos = ySize
-      var vPos = ySize + uvSize
-
-      for (r in 0 until uvHeight) {
-        for (c in 0 until uvWidth) {
-          val uIdx = r * uRowStride + c * uPixelStride
-          val vIdx = r * vRowStride + c * vPixelStride
-          i420[uPos++] = uBuffer.get(uIdx)
-          i420[vPos++] = vBuffer.get(vIdx)
-        }
-      }
-
-      val yuvMat = Mat(height + height / 2, width, CvType.CV_8UC1)
-      val bgrMat = Mat()
-      return try {
-        yuvMat.put(0, 0, i420)
-        Imgproc.cvtColor(yuvMat, bgrMat, Imgproc.COLOR_YUV2BGR_I420)
+        val bgrMat = Mat()
+        Imgproc.cvtColor(grayMat, bgrMat, Imgproc.COLOR_GRAY2BGR)
+        grayMat.release()
         bgrMat
-      } finally {
-        yuvMat.release()
-      }
-    }
-
-    // Fallback RGBA_8888 (e.g., ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
-    if (imageProxy.planes.size == 1) {
-      val plane = imageProxy.planes[0]
-      val width = imageProxy.width
-      val height = imageProxy.height
-      val rgbaMat = Mat(height, width, CvType.CV_8UC4)
-      val bgrMat = Mat()
-      return try {
+      } else if (imageProxy.planes.isNotEmpty()) {
+        val plane = imageProxy.planes[0]
+        val width = imageProxy.width
+        val height = imageProxy.height
+        val rgbaMat = Mat(height, width, CvType.CV_8UC4)
+        val bgrMat = Mat()
         val buf = plane.buffer
         val bytes = ByteArray(buf.remaining())
         buf.get(bytes)
         rgbaMat.put(0, 0, bytes)
         Imgproc.cvtColor(rgbaMat, bgrMat, Imgproc.COLOR_RGBA2BGR)
-        bgrMat
-      } finally {
         rgbaMat.release()
+        bgrMat
+      } else {
+        null
       }
+    } catch (_: Throwable) {
+      null
     }
-
-    return null
   }
 
   companion object {
-    private const val MIN_CONFIDENCE = 0.45f
+    private const val MIN_CONFIDENCE = 0.28f
   }
 }
